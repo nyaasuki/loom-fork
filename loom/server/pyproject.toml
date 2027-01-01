@@ -1,0 +1,27 @@
+[project]
+name = "loom-server"
+version = "0.1.0"
+description = "Loom console and balance API, mounted into an unmodified LiteLLM proxy"
+requires-python = ">=3.10"
+dependencies = ["litellm[proxy]>=1.116.0", "httpx>=0.28.0", "psycopg[binary]>=3.2"]
+
+[dependency-groups]
+dev = ["pytest>=8", "ruff>=0.14"]
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["loom_server"]
+artifacts = ["loom_server/static/**"]
+
+[tool.ruff]
+line-length = 120
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "ASYNC"]
+ignore = ["B008"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

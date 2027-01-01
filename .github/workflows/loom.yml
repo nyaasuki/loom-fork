@@ -1,0 +1,112 @@
+name: Loom
+
+on:
+  pull_request:
+    paths: ["loom/**", ".github/workflows/loom.yml"]
+  push:
+    branches: [main]
+    paths: ["loom/**", ".github/workflows/loom.yml"]
+  workflow_dispatch:
+    inputs:
+      litellm_version:
+        description: "LiteLLM release to test against, for example v1.117.0. Empty uses the one in loom/deploy/Dockerfile"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  upstream-files:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check that upstream files are untouched
+        run: |
+          git fetch --no-tags https://github.com/BerriAI/litellm.git main:refs/remotes/upstream/main
+          python3 loom/scripts/check_upstream.py upstream/main
+
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: loom/web
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: "22"
+      - run: npm ci --no-audit --no-fund
+      - run: npm run format:check
+      - run: npm test
+      - run: npm run build
+
+  proxy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      UI_USERNAME: admin
+      POSTGRES_PASSWORD: ci-only
+      LOOM_URL: http://127.0.0.1:4000
+      LOOM_TEST_MODEL: loom-ci
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.13"
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: "22"
+      - name: Choose the LiteLLM version and generate credentials
+        env:
+          REQUESTED: ${{ inputs.litellm_version }}
+        run: |
+          pinned=$(sed -n 's/^ARG LITELLM_VERSION=//p' loom/deploy/Dockerfile)
+          master_key="sk-$(openssl rand -hex 16)"
+          {
+            echo "LITELLM_VERSION=${REQUESTED:-$pinned}"
+            echo "LITELLM_MASTER_KEY=$master_key"
+            echo "LOOM_MASTER_KEY=$master_key"
+            echo "LITELLM_SALT_KEY=sk-$(openssl rand -hex 16)"
+            echo "UI_PASSWORD=$(openssl rand -hex 16)"
+            echo "DATABASE_URL=postgresql://litellm:$POSTGRES_PASSWORD@127.0.0.1:5432/litellm"
+          } >> "$GITHUB_ENV"
+      - name: Start the proxy image
+        run: |
+          printf 'services:\n  db:\n    ports: ["127.0.0.1:5432:5432"]\n' > "$RUNNER_TEMP/ports.yml"
+          docker build -f loom/deploy/Dockerfile --build-arg "LITELLM_VERSION=$LITELLM_VERSION" -t loom-loom .
+          docker compose -f loom/deploy/docker-compose.yml -f "$RUNNER_TEMP/ports.yml" up -d --no-build
+          timeout 240 sh -c 'until curl -sf "$LOOM_URL/health/readiness" >/dev/null; do sleep 2; done'
+          curl -sf "$LOOM_URL/model/new" -H "Authorization: Bearer $LITELLM_MASTER_KEY" -H "Content-Type: application/json" \
+            -d '{"model_name":"loom-ci","litellm_params":{"model":"openai/gpt-4o","mock_response":"ok"},"model_info":{}}'
+      - name: Test the API
+        working-directory: loom/server
+        run: |
+          pip install --quiet "litellm[proxy]==${LITELLM_VERSION#v}" "pytest==8.4.2" "ruff==0.16.9"
+          ruff check .
+          ruff format --check .
+          PYTHONPATH=. python -m pytest -q
+      - name: Test both consoles in a browser
+        working-directory: loom/web
+        env:
+          LOOM_ADMIN_USER: admin
+        run: |
+          npm ci --no-audit --no-fund
+          npx playwright install --with-deps chromium
+          LOOM_ADMIN_PASSWORD="$UI_PASSWORD" npm run test:browser
+      - name: Show the proxy log
+        if: failure()
+        run: docker compose -f loom/deploy/docker-compose.yml logs --tail 200 loom

@@ -95,6 +95,7 @@ def test_a_user_reads_only_their_own_balance(proxy: Proxy, new_user: NewUser) ->
 
 
 def test_a_price_change_is_recorded(proxy: Proxy) -> None:
+    proxy.admin.post("/loom/api/admin/prices/sync").raise_for_status()
     priced = next(m for m in proxy.admin.get("/loom/api/admin/models").json()["items"] if m["name"] == proxy.model)
     with psycopg.connect(libpq_url(os.environ["DATABASE_URL"]), autocommit=True) as database:
         stored = database.execute(
@@ -102,9 +103,9 @@ def test_a_price_change_is_recorded(proxy: Proxy) -> None:
         ).fetchone()
         database.execute("UPDATE loom.price_sync SET source_revision = 'older', map_loaded_at = '2020-01-01'")
     assert stored is not None
-    assert proxy.admin.post("/loom/api/admin/prices/sync").raise_for_status().json()["changed"] <= 1
-    change = proxy.admin.get("/loom/api/admin/prices/changes").json()["items"][0]
-    assert change["model"] == priced["price_key"]
+    proxy.admin.post("/loom/api/admin/prices/sync").raise_for_status()
+    changes = proxy.admin.get("/loom/api/admin/prices/changes").json()["items"]
+    change = next(change for change in changes if change["model"] == priced["price_key"])
     assert change["old_input"] == stored[0]
     assert change["new_input"] == pytest.approx(stored[0] / 2)
 

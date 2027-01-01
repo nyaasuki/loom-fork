@@ -41,7 +41,7 @@ docker compose -f loom/deploy/docker-compose.yml up -d --build
 2. 运行 `loom` 工作流，或按下面的步骤在本地跑测试。
 3. 测试失败时，先看 `server/loom_server/upstream.py` 和 `web/src/lib/data.ts`。所有对 LiteLLM 内部和接口的依赖都集中在这两个文件。
 
-仓库里的上游源码可以随时从上游合并。Loom 没有改动上游文件，所以不会有冲突：
+仓库里的上游源码可以随时从上游合并。Loom 只改了上游两个工作流里的各一行，冲突时按 [PATCHES.md](PATCHES.md) 处理：
 
 ```bash
 git fetch https://github.com/BerriAI/litellm.git main

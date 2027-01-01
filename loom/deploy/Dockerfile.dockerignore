@@ -1,0 +1,5 @@
+*
+!loom/
+loom/web/node_modules/
+loom/server/loom_server/static/
+**/__pycache__/

@@ -1,0 +1,4 @@
+general_settings:
+  store_model_in_db: true
+  # Without this, keys that belong to a team are not stopped when the user's balance runs out.
+  apply_user_budget_to_team_keys: true

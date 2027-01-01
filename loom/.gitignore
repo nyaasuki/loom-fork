@@ -1,0 +1,5 @@
+/server/loom_server/static/
+/server/dist/
+/server/.venv/
+/server/uv.lock
+/deploy/.env
